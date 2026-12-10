@@ -1,0 +1,2 @@
+Pillow>=10
+# Add any packages your scripts/ or plugins/ need, then: docker compose up -d --build

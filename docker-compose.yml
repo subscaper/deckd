@@ -1,0 +1,26 @@
+services:
+  deckd:
+    build: .
+    image: deckd:latest
+    container_name: deckd
+    restart: unless-stopped
+    ports:
+      # Open to the network. Keys can run commands, so consider setting
+      # DECKD_PASSWORD (in a .env file next to this one) to require a login.
+      - "9320:9320"
+    volumes:
+      # Live view of host devices so unplug/replug keeps working.
+      - /dev:/dev
+      - ./data:/app/data
+      - ./scripts:/app/scripts
+      - ./plugins:/app/plugins
+      # Optional: volume keys via the host's PipeWire/PulseAudio.
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/pulse:/run/pulse:ro
+      # Same clock/timezone as the host (for clock keys etc.).
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      PULSE_SERVER: unix:/run/pulse/native
+      DECKD_PASSWORD: ${DECKD_PASSWORD:-}
+    # Allow hidraw character devices only (major 240 here: check `grep hidraw /proc/devices`).
+    device_cgroup_rules:
+      - "c ${HIDRAW_MAJOR:-240}:* rmw"

@@ -1,0 +1,8 @@
+# Live settings, uploaded icons and any tokens saved in keys
+data/
+# Secrets (DECKD_PASSWORD)
+.env
+# Generated
+__pycache__/
+*.pyc
+plugins/.counter_state.json
