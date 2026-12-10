@@ -39,6 +39,7 @@ class Context:
     set_brightness: Callable[[int], None]
     brightness: int
     base_url: str
+    deck: str = ""                    # id of the deck the key is on
 
 
 def _face_from_output(out: str, ctx: Context) -> None:
@@ -61,6 +62,7 @@ def _env(ctx: Context) -> dict:
         "DECKD_PAGE": ctx.page,
         "DECKD_LABEL": ctx.label,
         "DECKD_URL": ctx.base_url,
+        "DECKD_DECK": ctx.deck,
         "PYTHONUNBUFFERED": "1",
     }
 
@@ -165,7 +167,7 @@ BUILTINS: list[tuple[dict, Callable]] = [
     ({"id": "command", "name": "Run shell command", "fields": [
         {"name": "cmd", "label": "Command", "type": "textarea", "placeholder": "systemctl --user restart foo"},
         {"name": "timeout", "label": "Timeout (s)", "type": "number", "default": 120},
-    ], "help": "Runs with bash -lc. Env: DECKD_KEY, DECKD_PAGE, DECKD_URL. "
+    ], "help": "Runs with bash -lc. Env: DECKD_KEY, DECKD_PAGE, DECKD_DECK, DECKD_URL. "
                "Print a JSON object as the last line to change the key face."},
      run_command),
     ({"id": "python", "name": "Run Python script", "fields": [

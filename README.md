@@ -1,9 +1,18 @@
 # deckd
 
-A web-configured driver for the **Mirabox HSV293S V3** stream deck (USB `6603:1014`, also `6603:1005`).
-15 LCD keys plus 3 side keys. It replaces Companion and the vendor software.
+A web-configured driver for stream decks. It replaces Companion and the vendor software.
 
-Not affiliated with or endorsed by Mirabox. This is an independent project.
+| Deck | USB id | Keys | Status |
+|---|---|---|---|
+| Mirabox HSV293S V3 | `6603:1014`, `6603:1005` | 15 LCD + 3 side | tested |
+| Elgato Stream Deck XL | `0fd9:006c` | 32 (4×8) | tested |
+| Elgato Stream Deck XL 2022 / module | `0fd9:008f`, `0fd9:00ba` | 32 (4×8) | same protocol, not yet tested |
+| Elgato Stream Deck MK.2 / Original v2 | `0fd9:0080`, `0fd9:00a5`, `0fd9:00b9`, `0fd9:006d` | 15 (3×5) | same protocol, not yet tested |
+
+Plug in as many as you like: every deck runs at once, each with its own pages, brightness and sleep
+timer. Switch between them at the top of the web UI.
+
+Not affiliated with or endorsed by Mirabox or Elgato. This is an independent project.
 
 ## Run it (Docker)
 
@@ -24,7 +33,7 @@ To go back to localhost-only, change the port line to `"127.0.0.1:9320:9320"`.
 
 The container gets the host's `/dev` and a device-cgroup rule for hidraw only (major `240`; check with
 `grep hidraw /proc/devices` and set `HIDRAW_MAJOR` if yours differs). Unplugging and replugging is handled.
-Companion or OpenDeck must not be running at the same time.
+Only one program can drive a deck: stop Companion, OpenDeck, the Elgato app or streamdeck-ui first.
 
 `data/` (config and icons), `scripts/` and `plugins/` are mounted from this folder, so edits take effect
 without a rebuild. Click **⚙ → Reload plugins & scripts**. If your scripts need pip packages, add them
@@ -50,14 +59,30 @@ The rule grants the `plugdev` group access, so it also works over SSH.
 * **Live:** run a script, command or URL every N seconds and restyle the key from its JSON output
   (the clock and CPU keys are examples).
 * **Pages:** add, rename (double-click the tab), duplicate, delete. Settings has page transitions
-  (wipe, cascade, from centre, rows) and a screensaver (dim or off after idle; the first press only wakes the deck), plus sleep: screen off with animations and live keys paused after 60 min untouched (configurable).
+  (wipe, cascade, from centre, rows).
+* **Screensaver and sleep:** optionally dim (or blank) a deck after a few idle minutes, and put it to
+  sleep after 60 untouched minutes (configurable): screen off, animations and live keys paused. The
+  first press only wakes the deck; it doesn't run the key.
 * Drag a key onto another to swap them (hold Alt to copy). Ctrl+C/V/X, Del and the arrow keys work. Enter runs the selected key.
   Double-click a key to run it. Pressing a physical key selects it in the editor.
+
+## Multiple decks
+
+Every supported deck that is plugged in runs at the same time. Each deck is remembered by its model and
+serial number and keeps its own pages, keys, brightness, live keys and sleep timer. Transition,
+screensaver and sleep settings are shared.
+
+* With more than one deck, tabs at the top of the web UI switch which deck you are editing. The grid
+  matches the deck: 4×8 for the XL, 3×5 plus the side column for the Mirabox.
+* A deck that is unplugged keeps its pages, and you can still edit them. It picks them up when it's back.
+* **⚙ Settings → Decks** renames a deck or forgets an unplugged one (its pages are deleted).
+* A new deck starts with the example pages. A config from before multi-deck support (one top-level
+  `pages` list) is given to the first Mirabox that connects.
 
 ## Extending
 
 **Python scripts:** put `*.py` files in `scripts/` and choose "Run Python script". Arguments go to `sys.argv`.
-The environment has `DECKD_KEY`, `DECKD_PAGE`, `DECKD_LABEL` and `DECKD_URL`. If the script prints a JSON
+The environment has `DECKD_KEY`, `DECKD_PAGE`, `DECKD_DECK`, `DECKD_LABEL` and `DECKD_URL`. If the script prints a JSON
 object as its last line, that object restyles the key:
 
 ```python
@@ -69,7 +94,7 @@ Shell commands work the same way. HTTP actions can do it too: set "Update key fr
 
 **Plugins:** a `plugins/*.py` file that defines `ACTION` (a form schema) and `run(params, ctx)` adds a new
 action type, and the UI builds its form automatically. See `plugins/counter.py` and `plugins/webhook_json.py`.
-`ctx` provides `key`, `page`, `label`, `log()`, `goto()`, `set_face()`, `set_brightness()` and `brightness`.
+`ctx` provides `key`, `page`, `deck`, `label`, `log()`, `goto()`, `set_face()`, `set_brightness()` and `brightness`.
 Field types are `text`, `textarea`, `number`, `select`, `color`, `checkbox`, `page` and `script`.
 
 **HTTP API:** for other apps (examples are also in ⚙ Settings):
@@ -82,19 +107,25 @@ Field types are `text`, `textarea`, `number`, `select`, `color`, `checkbox`, `pa
 | `PUT /api/brightness {"value":40}` | brightness 0-100 |
 | `GET /api/events` | Server-Sent Events: key presses, logs, page changes |
 | `GET /api/state` | full config and status |
+| `GET /api/decks` | connected and known decks, with their ids |
+| `PUT /api/deck {"name":"Desk XL"}` | rename a deck |
+
+With more than one deck, add `"deck":"<id>"` to the JSON (or `?deck=<id>` to the URL). Without it, calls go to
+the first connected deck. Scripts get their deck's id in `DECKD_DECK`.
 
 ## Files
 
 | | |
 |---|---|
-| `deck.py` | USB HID driver (`/dev/hidraw`, Mirabox "CRT" protocol v3, JPEG key images) |
+| `deck.py` | USB HID drivers over `/dev/hidraw` (Mirabox "CRT" protocol v3, Elgato gen-2 protocol) and device discovery |
 | `render.py` | key face renderer: also produces the browser previews, so they match the deck |
 | `actions.py` | action registry, built-ins and plugin loader |
-| `server.py` | HTTP API, SSE, effects animator, live-key poller, screensaver |
+| `server.py` | per-deck sessions, HTTP API, SSE, effects animator, live-key poller, screensaver and sleep |
 | `static/` | web UI (no build step) |
 
 The protocol details come from the open-source [mirajazz](https://github.com/4ndv/mirajazz) and
-[opendeck-akp153](https://github.com/4ndv/opendeck-akp153) projects.
+[opendeck-akp153](https://github.com/4ndv/opendeck-akp153) projects (Mirabox) and
+[python-elgato-streamdeck](https://github.com/abcminiuser/python-elgato-streamdeck) (Elgato).
 
 ## License
 

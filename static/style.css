@@ -68,7 +68,15 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 22px; pa
   gap: 12px; padding: 26px; border-radius: 28px;
   background: linear-gradient(160deg, #1a1d24, #08090c 55%); border: 1px solid #2b303b;
   box-shadow: 0 30px 80px #000a, inset 0 1px 0 #ffffff14, inset 0 -2px 0 #0008; }
-@media (max-width: 760px) { .deck { --k: 15vw; gap: 6px; padding: 12px; } }
+.deck.wide { --k: 86px; gap: 10px; }
+@media (max-width: 760px) { .deck { --k: 15vw; gap: 6px; padding: 12px; } .deck.wide { --k: 10vw; gap: 4px; } }
+.decks .tab { padding: 5px 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
+.decks .tab::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.decks .tab.on::before { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.decks .tab.zz::before { background: #93b4ff; box-shadow: none; }
+.decks .tab.bad::before { background: var(--err); box-shadow: none; }
+.deck-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.deck-row input { flex: 1; }
 .gap { width: 18px; position: relative; }
 .gap::after { content: ""; position: absolute; inset: 10% 8px; border-radius: 2px; background: #ffffff08; }
 .key { width: var(--k); height: var(--k); border-radius: 14px; background: #050608; padding: 0; overflow: hidden;

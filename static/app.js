@@ -22,6 +22,7 @@ async function api(method, path, body, raw) {
   const opt = { method, headers: {} };
   if (raw) { opt.body = raw.body; Object.assign(opt.headers, raw.headers); }
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+  if (S.deck && path.startsWith("/api/")) path += (path.includes("?") ? "&" : "?") + "deck=" + encodeURIComponent(S.deck);
   const r = await fetch(path, opt);
   const ct = r.headers.get("Content-Type") || "";
   const data = ct.includes("json") ? await r.json() : await r.blob();
@@ -46,6 +47,7 @@ const S = {
   clip: null,
   client: Math.random().toString(36).slice(2),
   renaming: false,
+  deck: localStorage.getItem("deckd.deck") || "",   // id of the deck being edited
 };
 const page = () => S.st.config.pages.find((p) => p.id === S.st.page) || S.st.config.pages[0];
 const keyCfg = (i) => page().keys[String(i)];
@@ -53,7 +55,7 @@ const face = (i) => ((S.st.faces || {})[S.st.page] || {})[String(i)];
 const effective = (i) => { const c = keyCfg(i); const f = face(i); return c || f ? { ...(c || {}), ...(f || {}) } : null; };
 const actionDef = (id) => S.st.actions.find((a) => a.id === id);
 const bump = (i) => (S.ver[i] = (S.ver[i] || 0) + 1);
-const previewUrl = (i) => `/api/preview?page=${encodeURIComponent(S.st.page)}&key=${i}&v=${S.ver[i] || 0}-${S.st.page}`;
+const previewUrl = (i) => `/api/preview?deck=${encodeURIComponent(S.deck)}&page=${encodeURIComponent(S.st.page)}&key=${i}&v=${S.ver[i] || 0}-${S.st.page}`;
 
 const SWATCHES = ["#000000", "#0f172a", "#334155", "#2563eb", "#7c3aed", "#db2777", "#dc2626", "#ea580c",
   "#ca8a04", "#16a34a", "#0d9488", "#0891b2", "#ffffff"];
@@ -64,19 +66,39 @@ const SHORT = { command: "sh", python: "py", http: "http", page: "→", volume: 
 // ---------------------------------------------------------------- load
 async function load() {
   S.st = await api("GET", "/api/state");
+  if (S.st.deck !== S.deck) { S.deck = S.st.deck || ""; S.sel = null; S.draft = null; S.ver = {}; }
+  if (S.deck) localStorage.setItem("deckd.deck", S.deck);
   renderAll();
 }
 function renderAll() {
-  renderStatus(); renderPages(); renderDeck(); renderEditor(); renderBrightness();
+  renderDecks(); renderStatus(); renderBrightness();
   if (!$("#drawer").hidden) renderSettings();
+  if (!S.st.deck) { $("#pages").replaceChildren(); $("#deck").replaceChildren(); renderEditor(); return; }
+  renderPages(); renderDeck(); renderEditor();
+}
+function switchDeck(id) {
+  if (id === S.deck) return;
+  S.deck = id; S.sel = null; S.draft = null; S.ver = {}; S.renaming = false;
+  localStorage.setItem("deckd.deck", id);
+  load();
+}
+function renderDecks() {
+  const list = S.st.decks || [];
+  $("#decks").replaceChildren(...(list.length > 1 || (list.length === 1 && !list[0].connected) ? list.map((d) => h("button", {
+    class: "tab" + (d.id === S.deck ? " active" : "") + (d.sleeping || d.asleep ? " zz" : d.connected ? " on" : d.status.startsWith("no permission") ? " bad" : ""),
+    title: `${d.modelName}${d.serial ? " · serial " + d.serial : ""} · ${d.connected ? (d.sleeping ? "asleep" : "connected") : d.status}`,
+    onclick: () => switchDeck(d.id),
+  }, d.name)) : []));
 }
 
 // -------------------------------------------------------------- header
 function renderStatus() {
   const el = $("#status"), s = S.st.status || "";
+  const name = S.st.name || "Deck";
   el.className = "pill " + (S.st.asleep ? "sleep" : s === "connected" ? "ok" : "bad");
-  el.textContent = S.st.sleeping ? "Asleep" : S.st.asleep ? "Dimmed" : s === "connected" ? "Deck connected"
-    : s.startsWith("no permission") ? "No device access" : s === "not found" ? "Deck not found" : s || "offline";
+  el.textContent = S.st.sleeping ? `${name} asleep` : S.st.asleep ? `${name} dimmed` : s === "connected" ? `${name} connected`
+    : s.startsWith("no permission") ? "No device access" : s === "not found" ? "No deck found"
+    : s === "not connected" || s === "disconnected" ? `${name} unplugged` : s || "offline";
   el.title = S.st.path ? `${S.st.path} · serial ${S.st.serial}` : "";
   const b = $("#banner");
   if (s.startsWith("no permission")) {
@@ -84,7 +106,11 @@ function renderStatus() {
     b.innerHTML = `The deck is plugged in but deckd can't open it (${s.replace(/^no permission for /, "").replace(/ \(.*/, "")}).
       Install the udev rule: <code>sudo cp 99-deckd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger</code>`;
   } else if (s === "not found") {
-    b.hidden = false; b.textContent = "No deck found. Plug it in. deckd will pick it up automatically.";
+    b.hidden = false; b.textContent = "No deck found. Plug one in. deckd picks up every supported deck automatically.";
+  } else if (s === "not connected" || s === "disconnected") {
+    b.hidden = false; b.textContent = `${S.st.name} isn't plugged in. You can still edit its pages; it picks them up when it's back.`;
+  } else if (S.st.tested === false && s === "connected") {
+    b.hidden = false; b.textContent = `Support for the ${S.st.modelName} is new and hasn't been tested on real hardware yet. If keys look rotated or presses land on the wrong key, report it.`;
   } else b.hidden = true;
 }
 function renderBrightness() {
@@ -138,9 +164,12 @@ function renderDeck() {
   const { rows, cols, side } = S.st.layout;
   const deck = $("#deck");
   deck.replaceChildren();
+  const hasSide = side.length > 0;
+  deck.classList.toggle("wide", cols > 6);
+  deck.style.gridTemplateColumns = hasSide ? `repeat(${cols - 1}, var(--k)) 18px calc(var(--k) * .86)` : `repeat(${cols}, var(--k))`;
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const i = r * cols + c;
-    if (c === cols - 1) deck.append(h("div", { class: "gap" }));
+    if (hasSide && c === cols - 1) deck.append(h("div", { class: "gap" }));
     deck.append(keyEl(i, side.includes(i)));
   }
 }
@@ -449,6 +478,23 @@ function renderSettings() {
   const putSL = debounce(() => api("PUT", "/api/settings", { sleep: sl }), 300);
   const origin = location.origin;
   $("#settings").replaceChildren(
+    h("div", { class: "card" }, h("h3", {}, "Decks"),
+      (S.st.decks || []).length ? (S.st.decks || []).map((d) => {
+        const inp = h("input", { type: "text", value: d.name, title: `${d.modelName}${d.serial ? " · serial " + d.serial : ""}` });
+        inp.addEventListener("change", async () => {
+          if (!inp.value.trim()) return;
+          await fetch(`/api/deck?deck=${encodeURIComponent(d.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: inp.value.trim() }) });
+        });
+        return h("div", { class: "deck-row" }, inp,
+          h("span", { class: "muted" }, d.connected ? (d.sleeping ? "asleep" : "connected") : "unplugged"),
+          !d.connected && h("button", { class: "btn danger", type: "button", onclick: async () => {
+            if (!confirm(`Forget ${d.name}? Its pages and keys are deleted.`)) return;
+            const r = await fetch(`/api/deck?deck=${encodeURIComponent(d.id)}`, { method: "DELETE" });
+            if (!r.ok) return toast((await r.json()).error, "error");
+            if (d.id === S.deck) switchDeck("");
+          } }, "Forget"));
+      }) : h("p", { class: "muted" }, "None yet. Plug one in."),
+      h("p", { class: "muted" }, "Every connected deck runs at once, each with its own pages, brightness and sleep timer. The settings below apply to all of them.")),
     h("div", { class: "card" }, h("h3", {}, "Page transition"),
       chips([["none", "None"], ["wipe", "Wipe"], ["cascade", "Cascade"], ["center", "From centre"], ["rows", "Rows"]],
         c.transition, async (v) => { c.transition = v; await api("PUT", "/api/settings", { transition: v }); renderSettings(); })),
@@ -471,10 +517,14 @@ function renderSettings() {
     h("div", { class: "card" }, h("h3", {}, "Python scripts"),
       S.st.scripts.length ? h("ul", { class: "list" }, S.st.scripts.map((s) => h("li", {}, h("code", {}, s)))) : h("p", { class: "muted" }, "None yet."),
       h("p", { class: "muted" }, "Put scripts in ", h("code", {}, "scripts/"), ". They receive ", h("code", {}, "DECKD_KEY"), ", ",
-        h("code", {}, "DECKD_PAGE"), " and ", h("code", {}, "DECKD_URL"), ", and can print JSON to restyle their key.")),
+        h("code", {}, "DECKD_PAGE"), ", ", h("code", {}, "DECKD_DECK"), " and ", h("code", {}, "DECKD_URL"), ", and can print JSON to restyle their key.")),
     h("div", { class: "card" }, h("h3", {}, "HTTP API (for your own apps)"),
       h("pre", { class: "api" },
-`# press key 1 on the current page
+`# Calls go to the first connected deck unless they name one:
+# add "deck":"${S.deck || "<id>"}" (this deck) to the JSON, or ?deck=<id> to the URL.
+# GET ${origin}/api/decks lists the ids.
+
+# press key 1 on the current page
 curl -X POST ${origin}/api/press -d '{"key":0}'
 
 # change how key 3 looks, live
@@ -511,6 +561,15 @@ function connectEvents() {
   es.onerror = () => { wasDown = true; if (S.st) { S.st.status = "server unreachable"; renderStatus(); } };
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
+    if (ev.type === "status") {
+      const i = (S.st.decks || []).findIndex((d) => d.id === ev.deck);
+      if (i >= 0) S.st.decks[i] = { ...S.st.decks[i], ...ev };
+      if (ev.deck === S.deck) Object.assign(S.st, ev);
+      renderDecks(); renderStatus();
+      if (!$("#drawer").hidden) renderSettings();
+      return;
+    }
+    if (ev.deck && ev.deck !== S.deck) return;   // something on another deck
     switch (ev.type) {
       case "key": {
         const el = $(`.key[data-idx="${ev.key}"]`);
@@ -538,16 +597,16 @@ function connectEvents() {
         break;
       case "config":
         if (ev.except !== S.client) api("GET", "/api/state").then((st) => {
+          const had = S.deck;
           S.st = st;
+          if (st.deck !== had) { S.deck = st.deck || ""; S.sel = null; S.draft = null; S.ver = {}; return renderAll(); }
+          renderDecks(); renderStatus();
+          if (!st.deck) return;
           renderPages(); renderDeck();
           const typing = document.activeElement && $("#editor").contains(document.activeElement);
           if (!typing) { if (S.sel != null) S.draft = clone(keyCfg(S.sel)) || S.draft; renderEditor(); }
           if (!$("#drawer").hidden) renderSettings();
         });
-        break;
-      case "status":
-        Object.assign(S.st, { status: ev.status, path: ev.path, serial: ev.serial, asleep: ev.asleep, sleeping: ev.sleeping });
-        renderStatus();
         break;
       case "brightness":
         S.st.brightness = ev.value; renderBrightness();
@@ -567,7 +626,7 @@ document.addEventListener("keydown", async (e) => {
     if (!$("#drawer").hidden) { $("#drawer").hidden = true; return; }
     S.sel = null; S.draft = null; renderDeck(); renderEditor(); return;
   }
-  if (S.sel == null) return;
+  if (S.sel == null || !S.st.deck) return;
   const { cols } = S.st.layout, n = S.st.layout.rows * cols;
   const mv = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
   if (mv) { e.preventDefault(); select((S.sel + mv + n) % n); return; }

@@ -24,7 +24,7 @@ ACTION = {
 
 def run(params, ctx):
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    slot = f"{ctx.page}:{ctx.key}"
+    slot = f"{ctx.deck}:{ctx.page}:{ctx.key}"
     n = 0 if params.get("reset") else state.get(slot, 0) + int(params.get("step") or 1)
     state[slot] = n
     STATE.write_text(json.dumps(state))
