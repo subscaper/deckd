@@ -39,6 +39,28 @@ Only one program can drive a deck: stop Companion, OpenDeck, the Elgato app or s
 without a rebuild. Click **⚙ → Reload plugins & scripts**. If your scripts need pip packages, add them
 to `requirements.txt` and run `docker compose up -d --build`.
 
+### Why Docker
+
+deckd started out as a plain `python3 server.py`. It moved into Docker for these reasons:
+
+* **Device access without changing the host.** Most Linux setups give USB devices to whoever is logged in
+  at the screen (`TAG+="uaccess"`). This machine is used over SSH with no desktop session, so that never
+  applies. Running deckd directly means installing a udev rule and joining the `plugdev` group. In the
+  container deckd runs as root, and a device-cgroup rule lets it use hidraw devices (and nothing else in `/dev`).
+* **Nothing to install on the host.** The image has Python, Pillow, the fonts used for key labels, `pactl`
+  for the volume keys, and `curl`/`jq` for shell-command keys.
+* **Starts on boot and restarts after a crash** (`restart: unless-stopped`), with no systemd unit to write.
+  A health check also confirms the web UI is answering.
+* **Unplug and replug just work.** The host's `/dev` is mounted live, so a deck that comes back gets a
+  new `/dev/hidraw*` node that the container can see.
+* **Easy to update or remove:** `docker compose up -d --build` after a change, `docker compose down`
+  to stop it. Your config, icons, scripts and plugins live in this folder, not in the image.
+
+The trade-off: shell commands and Python scripts on keys run **inside the container**, not on the host. They
+can't see host programs or files outside the mounted folders. Volume keys reach the host's sound server
+through its PulseAudio/PipeWire socket. If your keys need to run host programs, use the
+[Without Docker](#without-docker) setup.
+
 ### Without Docker
 
 ```sh
